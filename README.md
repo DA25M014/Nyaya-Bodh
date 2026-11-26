@@ -1,15 +1,14 @@
-```markdown
 # Nyaya-Bodh
 
-A multilingual legal Q&A assistant for the Bharatiya Nyaya Sanhita (BNS) 2023, with IPC-to-BNS clause comparison and government scheme discovery. Built with Sarvam AI for embeddings and generation, served as a Databricks App via Gradio.
+An offline, multilingual legal Q&A assistant for the Bharatiya Nyaya Sanhita (BNS) 2023, with IPC-to-BNS clause comparison and government scheme discovery. The whole pipeline runs on your own machine: a local Sarvam-M GGUF model through llama.cpp, local multilingual embeddings, and a FAISS index on disk. No API keys are needed: the model, the embeddings and the index all run locally.
 
-Track: Nyaya-Sahayak (Governance & Access to Justice)
+Built for the Nyaya-Sahayak track (Governance & Access to Justice).
 
 ## What it does
 
 A user types a question in Hindi or English (e.g., "What is the punishment for theft under BNS?" or "BNS me chori ki saza kya hai?") and the system:
 
-1. Retrieves the relevant BNS sections using semantic search over a Delta-backed corpus.
+1. Retrieves the relevant BNS sections using semantic search over a local FAISS index.
 2. Generates a grounded answer in the user's language with section citations.
 3. Surfaces matching government schemes from `gov_myscheme`.
 4. Provides a side-by-side IPC to BNS clause comparison for legacy queries.
@@ -17,41 +16,49 @@ A user types a question in Hindi or English (e.g., "What is the punishment for t
 ## Architecture
 
 ```
-                         User Query (Hindi / English)
-                                     |
-                         +---------- v ----------+
-                         |   Gradio UI (App)     |
-                         +---------- + ----------+
-                                     |
-                  +------------------+------------------+
-                  |                  |                  |
-          +-------v-------+  +-------v-------+  +-------v-------+
-          |  Q&A Pipeline |  |  IPC vs BNS   |  | Scheme Finder |
-          |     (RAG)     |  |   Compare     |  |  (Spark SQL)  |
-          +-------+-------+  +-------+-------+  +-------+-------+
-                  |                  |                  |
-        +---------+--------+         |                  |
-        |                  |         |                  |
-+-------v------+   +-------v------+  |                  |
-|  Sarvam AI   |   |  FAISS index |  |                  |
-|  Chat API    |   |   (DBFS)     |  |                  |
-+--------------+   +-------+------+  |                  |
-                           |         |                  |
-                  +--------v---------v------------------v--------+
-                  |              Delta Lake Tables               |
-                  |  legal.bns_chunks | legal.ipc_bns_map |      |
-                  |  legal.schemes                               |
-                  +-------------------+--------------------------+
-                                      |
-                              +-------v--------+
-                              |   MLflow       |
-                              |  (queries,     |
-                              |   retrievals,  |
-                              |   responses)   |
-                              +----------------+
+                     User Query (Hindi / English)
+                                 |
+                     +---------- v ----------+
+                     |   Gradio UI (local)   |
+                     +---------- + ----------+
+                                 |
+              +------------------+------------------+
+              |                  |                  |
+      +-------v-------+  +-------v-------+  +-------v-------+
+      |  Q&A Pipeline |  |  IPC vs BNS   |  | Scheme Finder |
+      |     (RAG)     |  |   Compare     |  |  (embedding   |
+      +-------+-------+  +-------+-------+  |   match)      |
+              |                  |          +-------+-------+
+     +--------+---------+        |                  |
+     |                  |        |                  |
++----v-------------+ +--v-----------------+         |
+| sarvam-m 24B Q4  | | FAISS index        |         |
+| GGUF, llama.cpp  | | (local disk)       |         |
++------------------+ +--+-----------------+         |
+                        |        |                  |
+              +---------v--------v------------------v------+
+              |  Parquet artifacts (local)                 |
+              |  or Delta tables when Spark is available   |
+              |  bns_chunks | ipc_bns_map | schemes        |
+              +---------------------+----------------------+
+                                    |
+                            +-------v--------+
+                            |   MLflow       |
+                            |  (queries,     |
+                            |   retrievals,  |
+                            |   responses)   |
+                            +----------------+
 ```
 
 A renderable mermaid version is in `docs/architecture.md`.
+
+### Keeping answers grounded
+
+- The system prompt allows only the retrieved BNS text. If the answer is not in it, the model must say so and suggest a legal professional. It must never invent a section number, punishment, or fine.
+- Every factual claim is cited as `[BNS Section X]`, 2 to 4 citations per answer, and the source chunks are shown under the answer.
+- Retrieved chunks below a cosine score of 0.55 are dropped (the top hit is always kept so the answer panel has something to cite).
+- `src/llm.py` strips sarvam-m reasoning preambles (`<think>` blocks or "Okay, let me..." openings) only when a clear answer boundary is found, so the answer itself is never cut.
+- Answers come back in the question's language and always end with a "general information, not legal advice" disclaimer.
 
 ## Repository layout
 
@@ -60,25 +67,24 @@ nyaya-bodh/
 ├── README.md
 ├── requirements.txt
 ├── .env.example
-├── .gitignore
 ├── config.py
 ├── src/
-│   ├── ingestion.py
+│   ├── ingestion.py        # parse BNS text; Parquet locally, Delta tables with Spark
 │   ├── chunking.py
-│   ├── embeddings.py
-│   ├── vector_store.py
+│   ├── embeddings.py       # sentence-transformers (local)
+│   ├── vector_store.py     # FAISS
 │   ├── retrieval.py
-│   ├── llm.py
+│   ├── llm.py              # llama-cpp-python GGUF client
 │   ├── ipc_bns_compare.py
 │   ├── scheme_finder.py
 │   ├── prompts.py
 │   └── pipeline.py
 ├── app/
-│   └── app.py
-├── notebooks/
-│   ├── 01_data_ingestion.py
-│   ├── 02_build_embeddings.py
-│   └── 03_evaluation.py
+│   └── app.py              # Gradio UI
+├── notebooks/              # optional Databricks path
+│   ├── 01_data_ingestion.ipynb
+│   ├── 02_build_embeddings.ipynb
+│   └── 03_evaluation.ipynb
 ├── data/
 │   ├── bns_sections.txt
 │   ├── ipc_bns_mapping.csv
@@ -93,107 +99,93 @@ nyaya-bodh/
     └── architecture.md
 ```
 
-## How to run (local, for development)
+## How to run (local, offline)
 
 Tested on Python 3.10 and 3.11.
 
+1. Get a GGUF quantisation of `sarvamai/sarvam-m` (Q4_K_M works on CPU) and note its path. The 24B Q4 model needs about 14 to 16 GB of RAM; first load takes 30 to 60 seconds.
+2. Install and configure:
+
 ```bash
-git clone <your-fork-url> nyaya-bodh
+git clone https://github.com/DA25M014/Nyaya-Bodh nyaya-bodh
 cd nyaya-bodh
 
 python -m venv .venv
 source .venv/bin/activate
-
 pip install -r requirements.txt
 
 cp .env.example .env
-# edit .env and set SARVAM_API_KEY
+# edit .env and set LLAMA_MODEL_PATH to your .gguf file
+```
 
+3. Build the index and start the app:
+
+```bash
 bash scripts/setup.sh
-
 python -m app.app
 ```
 
-The Gradio UI starts at `http://127.0.0.1:7860`.
+Or run `bash scripts/run_local.sh`, which runs setup first if the index is missing. The Gradio UI starts at `http://127.0.0.1:7860`.
 
-`scripts/setup.sh` ingests the bundled sample BNS text, builds the FAISS index, and loads the IPC-to-BNS mapping and scheme tables. It writes everything under `./artifacts/` so the local run does not require a Spark cluster.
+`scripts/setup.sh` ingests the bundled BNS text, scheme table, and IPC-to-BNS mapping into `./artifacts/` as Parquet files and builds the FAISS index. No Spark cluster is needed. The sentence-transformers model is downloaded once on first use; after that everything runs without a network connection.
 
-## How to run (on Databricks Free Edition)
+To use a GPU, set `LLAMA_N_GPU_LAYERS` in `.env`.
 
-1. Create a workspace on Databricks Free Edition and upload the repo (or clone it from GitHub via Repos).
-2. Add `SARVAM_API_KEY` as a secret:
-   ```bash
-   databricks secrets create-scope nyaya-bodh
-   databricks secrets put --scope nyaya-bodh --key sarvam_api_key
-   ```
-3. Run the notebooks in order:
-   - `notebooks/01_data_ingestion.py` writes `legal.bns_chunks`, `legal.ipc_bns_map`, `legal.schemes` Delta tables.
-   - `notebooks/02_build_embeddings.py` computes embeddings and persists the FAISS index to `/dbfs/FileStore/nyaya_bodh/faiss.index`.
-   - `notebooks/03_evaluation.py` runs the eval set and logs to MLflow.
-4. Deploy the app:
-   ```bash
-   databricks apps deploy nyaya-bodh --source-code-path /Workspace/Users/<you>/nyaya-bodh
-   ```
-   The app entrypoint is `app/app.py`.
+## Optional: Databricks
+
+`src/ingestion.py` writes Delta tables (`legal.bns_chunks`, `legal.ipc_bns_map`, `legal.schemes`) when Spark is available. The notebooks in `notebooks/` run the same pipeline on Databricks:
+
+1. `01_data_ingestion.ipynb` writes the three Delta tables.
+2. `02_build_embeddings.ipynb` builds the FAISS index and caches the tables as Parquet under `ARTIFACTS_DIR`.
+3. `03_evaluation.ipynb` runs the eval set and logs to MLflow.
+
+The notebooks assume the repo is at `/Workspace/Repos/nyaya-bodh` and that `LLAMA_MODEL_PATH` points to a GGUF file the cluster can read.
 
 ## Demo steps
 
-The judges should be able to reproduce these in under two minutes.
-
-1. Open the running app URL.
+1. Start the app.
 2. In the "Ask a Question" tab, paste: `What is the punishment for theft under the new BNS?`
    Expected: a grounded answer citing BNS Section 303, with the source chunk shown below the answer.
-3. Switch the language toggle to Hindi and paste: `BNS me dhokhadhadi ki saza kya hai?`
+3. Ask in Hindi: `BNS me dhokhadhadi ki saza kya hai?`
    Expected: a Hindi answer citing BNS Section 318 (cheating).
 4. In the "IPC vs BNS" tab, enter `420` in the IPC section box.
-   Expected: side-by-side panel showing IPC 420 (cheating) mapped to BNS Section 318, with a short summary of changes.
-5. Below every Q&A answer, the "Related Government Schemes" panel surfaces matching schemes from `legal.schemes` (e.g., legal aid schemes for queries about access to justice).
-
-## Mandatory requirements checklist
-
-| Requirement | How it is met |
-| --- | --- |
-| Databricks as core | Delta Lake tables for chunks, mappings, schemes; Spark UDF for chunking; FAISS persisted to DBFS; MLflow tracking |
-| AI is central | RAG-driven legal Q&A is the core value; the app is unusable without the model |
-| Working demo | Gradio UI deployed as a Databricks App, full reproduction script in `scripts/setup.sh` |
-| Indian context | BNS 2023 transition, government schemes, Hindi support |
-| User-facing component | Gradio app served via Databricks Apps |
+   Expected: IPC 420 (cheating) mapped to BNS Section 318(4), with a short summary of changes.
+5. Below every Q&A answer, the "Related Government Schemes" panel lists matching schemes (e.g., legal aid schemes for questions about access to justice).
 
 ## Models used
 
-- `sarvam-m` (via Sarvam AI API at `api.sarvam.ai`) for grounded answer generation. Configurable to `sarvam-30b` or `sarvam-105b` for higher quality.
-- `paraphrase-multilingual-MiniLM-L12-v2` (sentence-transformers, runs locally) for chunk and query embeddings.
-
-The chat model is configured via `config.py` and can be swapped for any OpenAI-compatible endpoint, including a self-hosted `vllm serve sarvamai/sarvam-m` instance. See `src/llm.py` for the abstraction point.
+- Generation: `sarvam-m` (24B, Apache 2.0) as a local GGUF file via `llama-cpp-python`. Any chat GGUF works through `LLAMA_MODEL_PATH`; `src/llm.py` is the single swap point. A smaller model such as `sarvam-1` uses the same code path on machines with less RAM.
+- Embeddings: `paraphrase-multilingual-MiniLM-L12-v2` (sentence-transformers, local) for chunks, queries, and scheme matching.
 
 ## Datasets
 
-- BNS 2023 (`data/bns_sections.txt`): a curated subset of the Bharatiya Nyaya Sanhita 2023 covering offences against the body, property, public tranquillity, and women. Replace with the full Gazette PDF for the production version (drop it into `data/bns.pdf` and re-run `scripts/setup.sh`).
-- IPC-to-BNS mapping (`data/ipc_bns_mapping.csv`): clause-level mapping of legacy IPC sections to their BNS equivalents.
-- Government schemes (`data/schemes.csv`): a sample drawn from the `gov_myscheme` open dataset.
+This is a prototype corpus; the code does not depend on its size.
+
+- BNS 2023 (`data/bns_sections.txt`): a curated subset of 26 sections covering offences against the body, property, public tranquillity, and women. For the full code, drop the Gazette PDF into `data/bns.pdf` and re-run `scripts/setup.sh`.
+- IPC-to-BNS mapping (`data/ipc_bns_mapping.csv`): 32 clause-level mappings of legacy IPC sections to their BNS equivalents.
+- Government schemes (`data/schemes.csv`): 20 schemes drawn from the `gov_myscheme` open dataset.
 
 ## Evaluation
 
-`notebooks/03_evaluation.py` runs the system on `data/eval_questions.json` and reports retrieval hit-rate at top-5 and a simple LLM-as-judge correctness score, both logged to MLflow. Run locally with:
-
-```bash
-python -m notebooks.03_evaluation
-```
+`data/eval_questions.json` holds 18 Hindi and English questions, each with its expected BNS section. `notebooks/03_evaluation.ipynb` reports retrieval hit rate at top 1 and top 5 and an LLM-as-judge score (correctness 0 to 5, citation match 0 or 1), all logged to MLflow. Unit tests for parsing and chunking run with `pytest`.
 
 ## Configuration
 
-All configuration lives in `config.py` and is overridable via environment variables. Key knobs:
+All configuration lives in `config.py` and can be overridden with environment variables or `.env`:
 
-- `SARVAM_API_KEY`: required.
-- `SARVAM_CHAT_MODEL`: default `sarvam-m`. Options: `sarvam-30b`, `sarvam-105b`.
-- `SARVAM_API_BASE`: default `https://api.sarvam.ai/v1`.
+- `LLAMA_MODEL_PATH`: path to the GGUF model. Required.
+- `LLAMA_N_CTX`: default `4096`.
+- `LLAMA_N_THREADS`: default lets llama.cpp choose.
+- `LLAMA_N_GPU_LAYERS`: default `0` (CPU only).
+- `LLAMA_MAX_TOKENS`: default `512`.
+- `ST_MODEL_NAME`: embedding model, default `paraphrase-multilingual-MiniLM-L12-v2`.
+- `ST_CACHE_DIR`: optional cache directory for the embedding model.
 - `CHUNK_TOKENS`: default `512`.
 - `CHUNK_OVERLAP`: default `64`.
 - `RETRIEVAL_TOP_K`: default `5`.
-- `ST_MODEL_NAME`: sentence-transformers model for embeddings, default `paraphrase-multilingual-MiniLM-L12-v2`.
-- `ARTIFACTS_DIR`: default `./artifacts` locally, `/dbfs/FileStore/nyaya_bodh` on Databricks.
+- `ARTIFACTS_DIR`: default `./artifacts`.
+- `MLFLOW_EXPERIMENT_NAME`: default `nyaya-bodh`.
 
 ## License
 
 MIT. Datasets retain their original licenses (Open Government Data License for `data.gov.in`, BNS 2023 is in the public domain as a Government of India enactment).
-```
