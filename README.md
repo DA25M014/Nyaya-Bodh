@@ -4,6 +4,18 @@ An offline, multilingual legal Q&A assistant for the Bharatiya Nyaya Sanhita (BN
 
 Built for the Nyaya-Sahayak track (Governance & Access to Justice).
 
+## Demo
+
+A 72-second screen recording of the app running locally (`localhost:7860`, sarvam-m 24B Q4 on CPU): [docs/demo/nyaya_bodh_demo.mp4](docs/demo/nyaya_bodh_demo.mp4)
+
+Hindi question ("BNS ke tahat hatya ki saza kya hai?"), answered in Hindi with BNS citations, the cited source sections, and the disclaimer:
+
+![Hindi Q&A with BNS citations](docs/demo/qa_hindi.png)
+
+IPC vs BNS lookup for IPC 420:
+
+![IPC 420 mapped to BNS 318(4)](docs/demo/ipc_vs_bns.png)
+
 ## What it does
 
 A user types a question in Hindi or English (e.g., "What is the punishment for theft under BNS?" or "BNS me chori ki saza kya hai?") and the system:
