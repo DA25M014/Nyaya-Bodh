@@ -6,7 +6,7 @@ Built for the Nyaya-Sahayak track (Governance & Access to Justice).
 
 ## Demo
 
-A 72-second screen recording of the app running locally (`localhost:7860`, sarvam-m 24B Q4 on CPU): [docs/demo/nyaya_bodh_demo.mp4](docs/demo/nyaya_bodh_demo.mp4)
+A 72-second screen recording, with narration, of the app running locally (`localhost:7860`, sarvam-m 24B Q4 on CPU): [docs/demo/nyaya_bodh_demo.mp4](docs/demo/nyaya_bodh_demo.mp4)
 
 Hindi question ("BNS ke tahat hatya ki saza kya hai?"), answered in Hindi with BNS citations, the cited source sections, and the disclaimer:
 
